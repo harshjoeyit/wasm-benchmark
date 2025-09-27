@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Prime Number Benchmark: WASM vs JavaScript</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            color: white;
+        }
+        
+        .container {
+            background: rgba(255, 255, 255, 0.1);
+            backdrop-filter: blur(10px);
+            border-radius: 20px;
+            padding: 30px;
+            box-shadow: 0 8px 32px 0 rgba(31, 38, 135, 0.37);
+            border: 1px solid rgba(255, 255, 255, 0.18);
+        }
+        
+        h1 {
+            text-align: center;
+            margin-bottom: 30px;
+            font-size: 2.5em;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.3);
+        }
+        
+        .controls {
+            display: flex;
+            gap: 20px;
+            margin-bottom: 30px;
+            flex-wrap: wrap;
+            align-items: center;
+        }
+        
+        input, button {
+            padding: 12px 20px;
+            border-radius: 10px;
+            border: none;
+            font-size: 16px;
+        }
+        
+        input {
+            background: rgba(255, 255, 255, 0.9);
+            color: #333;
+            min-width: 150px;
+        }
+        
+        button {
+            background: linear-gradient(45deg, #ff6b6b, #ee5a24);
+            color: white;
+            cursor: pointer;
+            transition: transform 0.2s;
+            font-weight: bold;
+        }
+        
+        button:hover {
+            transform: translateY(-2px);
+        }
+        
+        button:disabled {
+            background: #666;
+            cursor: not-allowed;
+            transform: none;
+        }
+        
+        .results {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+            margin-top: 20px;
+        }
+        
+        .result-card {
+            background: rgba(255, 255, 255, 0.1);
+            padding: 20px;
+            border-radius: 15px;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+        }
+        
+        .result-card h3 {
+            margin-top: 0;
+            color: #ffd700;
+        }
+        
+        .comparison {
+            text-align: center;
+            margin-top: 30px;
+            padding: 20px;
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 15px;
+        }
+        
+        .speedup {
+            font-size: 1.5em;
+            font-weight: bold;
+            color: #00ff88;
+        }
+        
+        .error {
+            color: #ff6b6b;
+            background: rgba(255, 107, 107, 0.2);
+            padding: 10px;
+            border-radius: 8px;
+            margin-top: 10px;
+        }
+        
+        .loading {
+            display: inline-block;
+            width: 20px;
+            height: 20px;
+            border: 2px solid #f3f3f3;
+            border-top: 2px solid #3498db;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+        }
+        
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        
+        @media (max-width: 768px) {
+            .results {
+                grid-template-columns: 1fr;
+            }
+            
+            .controls {
+                flex-direction: column;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🔢 Prime Number Benchmark</h1>
+        <p style="text-align: center; font-size: 1.1em; margin-bottom: 30px;">
+            Compare JavaScript vs WebAssembly performance for finding prime numbers using Sieve of Eratosthenes
+        </p>
+        
+        <div class="controls">
+            <input type="number" id="numberInput" value="50000000" min="1000" max="50000000" placeholder="Enter N (max: 50M)">
+            <button onclick="runJavaScriptBenchmark()">🟡 Run JavaScript</button>
+            <button onclick="runWebAssemblyBenchmark()">🟦 Run WebAssembly</button>
+            <button onclick="runBothBenchmarks()">⚡ Run Both</button>
+        </div>
+        
+        <div class="results">
+            <div class="result-card">
+                <h3>🟡 JavaScript Results</h3>
+                <div id="jsResults">Click "Run JavaScript" to start</div>
+            </div>
+            
+            <div class="result-card">
+                <h3>🟦 WebAssembly Results</h3>
+                <div id="wasmResults">Click "Run WebAssembly" to start</div>
+            </div>
+        </div>
+        
+        <div class="comparison" id="comparison" style="display: none;">
+            <h3>Performance Comparison</h3>
+            <div id="comparisonResults"></div>
+        </div>
+    </div>
+
+    <!-- Load the Emscripten-generated JS glue code for WASM -->
+    <script src="prime.js"></script>
+    <script>
+        // JavaScript implementation of Sieve of Eratosthenes
+        function findPrimesJS(n) {
+            if (n < 2) return [];
+            
+            const sieve = new Array(n + 1).fill(true);
+            const primes = [];
+            
+            sieve[0] = sieve[1] = false;
+            
+            for (let i = 2; i <= n; i++) {
+                if (sieve[i]) {
+                    primes.push(i);
+                    // Mark multiples as non-prime
+                    for (let j = i * i; j <= n; j += i) {
+                        sieve[j] = false;
+                    }
+                }
+            }
+            
+            return primes;
+        }
+        
+        let jsTime = 0;
+        let wasmTime = 0;
+        let wasmModule = null;
+        
+        // Load WebAssembly module (prime.js/prime.wasm)
+        function loadWasm() {
+            return new Promise((resolve, reject) => {
+                if (typeof Module !== 'undefined' && Module.onRuntimeInitialized) {
+                    // Already loaded
+                    resolve();
+                } else {
+                    // Wait for Emscripten runtime
+                    var check = setInterval(() => {
+                        if (typeof Module !== 'undefined' && Module.calledRun) {
+                            clearInterval(check);
+                            resolve();
+                        }
+                    }, 20);
+                    setTimeout(() => {
+                        clearInterval(check);
+                        reject('WASM load timeout');
+                    }, 5000);
+                }
+            });
+        }
+        
+        async function runJavaScriptBenchmark() {
+            const n = parseInt(document.getElementById('numberInput').value);
+            const jsResultsDiv = document.getElementById('jsResults');
+            
+            jsResultsDiv.innerHTML = '<div class="loading"></div> Running JavaScript benchmark...';
+            
+            // Use setTimeout to allow UI to update
+            setTimeout(() => {
+                const start = performance.now();
+                const primes = findPrimesJS(n);
+                const end = performance.now();
+                
+                jsTime = end - start;
+                
+                jsResultsDiv.innerHTML = `
+                    <strong>Input:</strong> Find primes from 1 to ${n.toLocaleString()}<br>
+                    <strong>Primes found:</strong> ${primes.length.toLocaleString()}<br>
+                    <strong>Time:</strong> ${jsTime.toFixed(2)} ms<br>
+                `;
+                
+                updateComparison();
+            }, 10);
+        }
+        
+        async function runWebAssemblyBenchmark() {
+            const n = parseInt(document.getElementById('numberInput').value);
+            const wasmResultsDiv = document.getElementById('wasmResults');
+            wasmResultsDiv.innerHTML = '<div class="loading"></div> Running WebAssembly benchmark...';
+            try {
+                await loadWasm();
+                // Emscripten exposes the C function as Module._countPrimes
+                const start = performance.now();
+                
+                // _countPrimes returns the number of primes up to n
+                // _countPrimes was compiled from prime.cpp using below command:
+                // emcc -O3 prime.cpp -o prime.html -s EXPORTED_FUNCTIONS="['_countPrimes']" -s ALLOW_MEMORY_GROWTH=1
+                const count = Module._countPrimes(n);
+                
+                const end = performance.now();
+                wasmTime = end - start;
+                
+                wasmResultsDiv.innerHTML = `
+                    <strong>Input:</strong> Find primes from 1 to ${n.toLocaleString()}<br>
+                    <strong>Primes found:</strong> ${count.toLocaleString()}<br>
+                    <strong>Time:</strong> ${wasmTime.toFixed(2)} ms<br>
+                    <em style="color: #ffd700;">* Actual WASM performance</em>
+                `;
+                updateComparison();
+            } catch (err) {
+                wasmResultsDiv.innerHTML = `<div class="error">Failed to run WASM: ${err}</div>`;
+            }
+        }
+        
+        async function runBothBenchmarks() {
+            await runJavaScriptBenchmark();
+            setTimeout(async () => {
+                await runWebAssemblyBenchmark();
+            }, 100);
+        }
+        
+        function updateComparison() {
+            if (jsTime > 0 && wasmTime > 0) {
+                const speedup = (jsTime / wasmTime).toFixed(1);
+                const improvement = (((jsTime - wasmTime) / jsTime) * 100).toFixed(1);
+                
+                document.getElementById('comparison').style.display = 'block';
+                document.getElementById('comparisonResults').innerHTML = `
+                    <div class="speedup">${speedup}x speedup with WebAssembly!</div>
+                    <p>JavaScript: ${jsTime.toFixed(2)} ms | WebAssembly: ${wasmTime.toFixed(2)} ms</p>
+                `;
+            }
+        }
+        
+        // Initialize
+        loadWasm();
+    </script>
+</body>
+</html>
